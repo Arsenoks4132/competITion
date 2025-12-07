@@ -1,0 +1,74 @@
+@startuml Диаграмма компонентов и контрактов API
+skinparam componentStyle uml2
+skinparam linetype polyline
+skinparam defaultTextAlignment center
+
+top to bottom direction
+
+package "Клиент" {
+  [Клиент\n(React/TS)] as client
+}
+
+cloud "Инфраструктура" {
+  [API Gateway\n(Traefik)] as traefik
+  
+}
+
+interface "REST" AS traefik_interface
+
+traefik -up- traefik_interface
+
+interface "EMAIL" as email
+
+package "Микросервисы" {
+  [Auth Service\n(FastAPI)] as auth
+  [Backend Service\n(FastAPI)] as backend
+  [Notification Service\n(Python)] as notifier
+}
+
+
+
+package "Очереди" {
+    [Брокер сообщений\n(RabbitMQ)] as rabbitmq
+}
+
+  interface "AMQP" as rabbitmq_interface
+  interface "REST" as auth_interface
+  interface "REST" as backend_interface
+
+  rabbitmq -up- rabbitmq_interface
+  backend -up- backend_interface
+  auth -up- auth_interface
+
+database "Хранилища" {
+  [Хранилище сессий\n(Redis)] as redis
+  [База данных\n(PostgreSQL)] as db
+
+
+}
+
+  interface "SQL" AS db_interface
+  interface "Redis" AS redis_interface
+
+  redis -up- redis_interface
+  db -up- db_interface
+
+client -down-( traefik_interface
+
+traefik -down-( auth_interface
+traefik -down-( backend_interface
+
+backend -down-( rabbitmq_interface
+notifier -down-( rabbitmq_interface
+
+auth -down-( redis_interface
+backend -down-( redis_interface
+
+auth -down-( db_interface
+backend -down-( db_interface
+
+
+
+notifier -up-( email
+
+@enduml

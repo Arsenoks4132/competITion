@@ -1,0 +1,80 @@
+@startuml Deployment
+' Диаграмма развертывания микросервисов (docker-compose)
+
+' ========================
+' Увеличенные отступы
+' ========================
+skinparam defaultTextAlignment center
+skinparam linetype polyline
+
+skinparam shadowing false
+
+
+top to bottom direction
+
+' ========================
+' Клиент
+' ========================
+node "Клиент\n(React/TS)" as client {
+  artifact "Web UI\n(браузер)" as client_ui
+}
+
+' ========================
+' Инфраструктура сервера
+' ========================
+node "Сервер приложения\n(Docker host)" as server {
+
+  node "Docker Engine\n(docker-compose)" as docker {
+
+    node "API Gateway\n(Traefik)" as traefik {
+      artifact "Контейнер Traefik" as traefik_container
+    }
+
+    node "Auth Service\n(FastAPI)" as auth {
+      artifact "Контейнер Auth Service" as auth_container
+    }
+
+    node "Backend Service\n(FastAPI)" as backend {
+      artifact "Контейнер Backend Service" as backend_container
+    }
+
+    node "Notification Service\n(Python)" as notifier {
+      artifact "Контейнер Notification Service" as notifier_container
+    }
+
+    node "Брокер сообщений\n(RabbitMQ)" as rabbitmq {
+      artifact "Контейнер RabbitMQ" as rabbitmq_container
+    }
+
+    node "Хранилище сессий\n(Redis)" as redis {
+      artifact "Контейнер Redis" as redis_container
+    }
+
+    node "База данных\n(PostgreSQL)" as db {
+      artifact "Контейнер PostgreSQL" as db_container
+    }
+
+  }
+
+}
+
+' ========================
+' Связи между узлами
+' ========================
+
+client_ui --> traefik_container : HTTP/HTTPS\n(REST)
+
+traefik_container --> auth_container : HTTP\n/auth/*
+traefik_container --> backend_container : HTTP\n/api/*
+
+backend_container --> rabbitmq_container : AMQP\n(события)
+notifier_container --> rabbitmq_container : AMQP\n(подписка)
+
+auth_container --> redis_container : TCP\n(сессии)
+backend_container --> redis_container : TCP\n(проверка сессий)
+
+auth_container --> db_container : SQL\n(пользователи)
+backend_container --> db_container : SQL\n(соревнования,\nкоманды, сетки)
+notifier_container --> db_container : SQL\n(контакты пользователей)
+
+@enduml

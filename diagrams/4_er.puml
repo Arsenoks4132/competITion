@@ -1,0 +1,135 @@
+@startuml ERD
+' ER-диаграмма с PascalCase таблицами и snake_case полями
+
+skinparam roundcorner 15
+skinparam linetype ortho
+skinparam defaultTextAlignment center
+
+' =========================
+' СУЩНОСТИ
+' =========================
+
+entity "User" as User {
+  * id : bigserial <<PK>>
+  --
+  email : varchar
+  phone : varchar
+  password_hash : varchar
+  full_name : varchar
+  is_verified : boolean
+  created_at : timestamptz
+  updated_at : timestamptz
+  last_login_at : timestamptz
+}
+
+entity "Competition" as Competition {
+  * id : bigserial <<PK>>
+  --
+  organizer_id : bigint <<FK>>
+  title : varchar
+  description : text
+  sport_type : varchar
+  team_limit : int
+  start_date : date
+  end_date : date
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "Team" as Team {
+  * id : bigserial <<PK>>
+  --
+  name : varchar
+  captain_id : bigint <<FK>>
+  created_at : timestamptz
+}
+
+entity "TeamMember" as TeamMember {
+  * id : bigserial <<PK>>
+  --
+  team_id : bigint <<FK>>
+  user_id : bigint <<FK>>
+  confirmed : boolean
+  created_at : timestamptz
+}
+
+entity "CompetitionTeamMember" as CompetitionTeamMember {
+  * id : bigserial <<PK>>
+  --
+  competition_id : bigint <<FK>>
+  team_id : bigint <<FK>>
+  status : varchar
+  created_at : timestamptz
+}
+
+entity "CompetitionJudjes" as CompetitionJudjes {
+  * id : bigserial <<PK>>
+  --
+  competition_id : bigint <<FK>>
+  user_id : bigint <<FK>>
+  created_at : timestamptz
+}
+
+entity "Bracket" as Bracket {
+  * id : bigserial <<PK>>
+  --
+  competition_id : bigint <<FK>>
+  round_number : int
+  created_at : timestamptz
+}
+
+entity "Match" as Match {
+  * id : bigserial <<PK>>
+  --
+  bracket_id : bigint <<FK>>
+  team1_id : bigint <<FK>>
+  team2_id : bigint <<FK>>
+  scheduled_at : timestamptz
+  created_at : timestamptz
+}
+
+entity "Result" as Result {
+  * id : bigserial <<PK>>
+  --
+  match_id : bigint <<FK>>
+  team1_score : int
+  team2_score : int
+  winner_id : bigint <<FK>>
+  created_at : timestamptz
+}
+
+' =========================
+' СВЯЗИ
+' =========================
+
+' Организатор соревнования
+User ||--o{ Competition : "organizer_id"
+
+' Капитан команды
+User ||--o{ Team : "captain_id"
+
+' Состав команды
+Team ||--o{ TeamMember : "team_id"
+User ||--o{ TeamMember : "user_id"
+
+' Участие команд в соревновании
+Competition ||--o{ CompetitionTeamMember : "competition_id"
+Team        ||--o{ CompetitionTeamMember : "team_id"
+
+' Судьи соревнований
+Competition ||--o{ CompetitionJudjes : "competition_id"
+User        ||--o{ CompetitionJudjes : "user_id"
+
+' Турнирные сетки и матчи
+Competition ||--o{ Bracket : "competition_id"
+Bracket     ||--o{ Match   : "bracket_id"
+
+' Команды в матчах
+Team ||--o{ Match : "team1_id"
+Team ||--o{ Match : "team2_id"
+
+' Результаты матчей
+Match ||--o{ Result : "match_id"
+Team  ||--o{ Result : "winner_id"
+
+@enduml

@@ -1,0 +1,88 @@
+@startuml Interaction
+actor User as U
+
+participant "Клиент\n(React/TS)" as client
+participant "API Gateway\n(Traefik)" as traefik
+participant "Auth Service\n(FastAPI)" as auth
+participant "Backend Service\n(FastAPI)" as backend
+participant "Хранилище сессий\n(Redis)" as redis
+participant "Брокер сообщений\n(RabbitMQ)" as rabbitmq
+participant "Notification Service\n(Python)" as notifier
+database "База данных\n(PostgreSQL)" as db
+participant "Email/SMS Provider" as MAIL
+
+== Открытие приложения и отображение UI ==
+
+U -> client: Открыть веб-приложение
+client --> U: Отображение стартовой страницы\n(форма логина/регистрации)
+
+== Аутентификация пользователя ==
+
+U -> client: Ввести логин и пароль\nи нажать «Войти»
+client -> traefik: POST /auth/login\n(логин, пароль)
+traefik -> auth: POST /auth/login\n(логин, пароль)
+
+auth -> db: SELECT user\nWHERE login = ...
+db --> auth: Данные пользователя
+
+auth -> auth: Проверка пароля\nи бизнес-правил
+
+auth -> redis: SET session:{id}\n(данные сессии, TTL)
+redis --> auth: OK
+
+auth --> traefik: 200 OK\n(сессионная cookie/JWT)
+traefik --> client: 200 OK\n(сессионная cookie/JWT)
+
+client --> U: Пользователь считается\nавторизованным
+
+== Регистрация команды на соревнование ==
+
+U -> client: Выбрать соревнование\nи отправить заявку команды
+client -> traefik: POST /api/competitions/{id}/register\n(cookie/JWT, данные команды)
+traefik -> backend: POST /competitions/{id}/register\n(идентификатор пользователя,\nданные команды)
+
+backend -> redis: GET session:{id}
+redis --> backend: Данные сессии\n(идентификатор пользователя/капитана)
+
+backend -> db: INSERT INTO teams,\nteam_members, registrations
+db --> backend: OK
+
+backend -> rabbitmq: Публикация события\n"registration.created"\n(competitionId, teamId, userIds)
+rabbitmq --> rabbitmq: Маршрутизация события\nпо очередям/топикам
+
+backend --> traefik: 200 OK\n(подтверждение регистрации)
+traefik --> client: 200 OK\n(команда зарегистрирована)
+client --> U: Показать сообщение\n«Команда успешно зарегистрирована»
+
+== Обработка уведомления о регистрации ==
+
+rabbitmq -> notifier: Сообщение registration.created
+activate notifier
+
+notifier -> db: Получить контакты\nкапитана и участников
+db --> notifier: email/телефон пользователей
+
+notifier -> MAIL: Отправка уведомлений\n(подтверждение регистрации,\nзапрос подтверждения участия)
+MAIL --> notifier: Статус доставки
+
+notifier -> db: Записать логи уведомлений
+db --> notifier: OK
+deactivate notifier
+
+== Просмотр информации о соревновании ==
+
+U -> client: Открыть страницу\nсоревнования/команды
+client -> traefik: GET /api/competitions/{id}\n(cookie/JWT)
+traefik -> backend: GET /competitions/{id}\n(идентификатор пользователя)
+
+backend -> redis: GET session:{id}
+redis --> backend: Данные сессии
+
+backend -> db: SELECT competition,\nregistered teams, brackets, результаты
+db --> backend: Данные соревнования
+
+backend --> traefik: 200 OK\n(JSON с данными соревнования)
+traefik --> client: 200 OK\n(JSON)
+client --> U: Отображение информации\nо соревновании и статусе команды
+
+@enduml
