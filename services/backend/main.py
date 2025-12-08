@@ -227,7 +227,7 @@ class RoundWithMatchesResponse(BaseModel):
 # 1) Создание соревнования
 # ============================================
 
-@app.post("/competitions", response_model=CompetitionResponse, status_code=status.HTTP_201_CREATED)
+@app.post("/api/competitions", response_model=CompetitionResponse, status_code=status.HTTP_201_CREATED)
 async def create_competition(
     payload: CompetitionCreateRequest,
     db: Session = Depends(get_db),
@@ -256,7 +256,7 @@ async def create_competition(
 # 2) Получение всех доступных соревнований
 # ============================================
 
-@app.get("/competitions", response_model=List[CompetitionResponse])
+@app.get("/api/competitions", response_model=List[CompetitionResponse])
 async def list_competitions(
     db: Session = Depends(get_db),
 ):
@@ -268,7 +268,7 @@ async def list_competitions(
 # 3) Получение пользователя по почте
 # ============================================
 
-@app.get("/users/by-email", response_model=UserResponse)
+@app.get("/api/users/by-email", response_model=UserResponse)
 async def get_user_by_email(
     email: EmailStr,
     db: Session = Depends(get_db),
@@ -286,7 +286,7 @@ async def get_user_by_email(
 # 4) Регистрация командиром списка участников на соревнование
 # ============================================
 
-@app.post("/competitions/{competition_id}/teams/register", response_model=TeamResponse)
+@app.post("/api/competitions/{competition_id}/teams/register", response_model=TeamResponse)
 async def register_team_for_competition(
     competition_id: int,
     payload: TeamRegisterRequest,
@@ -350,7 +350,7 @@ async def register_team_for_competition(
 # 5) Получение всех команд, в которых пользователь является участником
 # ============================================
 
-@app.get("/users/me/teams", response_model=List[TeamResponse])
+@app.get("/api/users/me/teams", response_model=List[TeamResponse])
 async def get_my_teams(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -368,7 +368,7 @@ async def get_my_teams(
 # 6) Получение всех соревнований, в которых пользователь является организатором
 # ============================================
 
-@app.get("/users/me/competitions/organized", response_model=List[CompetitionResponse])
+@app.get("/api/users/me/competitions/organized", response_model=List[CompetitionResponse])
 async def get_my_organized_competitions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -385,7 +385,7 @@ async def get_my_organized_competitions(
 # 7) Получение всех соревнований, где пользователь является участником
 # ============================================
 
-@app.get("/users/me/competitions/participating", response_model=List[CompetitionResponse])
+@app.get("/api/users/me/competitions/participating", response_model=List[CompetitionResponse])
 async def get_my_participating_competitions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -405,7 +405,7 @@ async def get_my_participating_competitions(
 # 8) Получение всех Раундов соревнования
 # ============================================
 
-@app.get("/competitions/{competition_id}/rounds", response_model=List[BracketResponse])
+@app.get("/api/competitions/{competition_id}/rounds", response_model=List[BracketResponse])
 async def get_competition_rounds(
     competition_id: int,
     db: Session = Depends(get_db),
@@ -423,7 +423,7 @@ async def get_competition_rounds(
 # 9) Получение всех Матчей раунда с результатами
 # ============================================
 
-@app.get("/rounds/{round_id}/matches", response_model=List[MatchWithResultResponse])
+@app.get("/api/rounds/{round_id}/matches", response_model=List[MatchWithResultResponse])
 async def get_round_matches(
     round_id: int,
     db: Session = Depends(get_db),
@@ -442,7 +442,7 @@ async def get_round_matches(
             .first()
         )
         if result:
-            result_embedded = ResultEmbeddedResponse.from_orm(result)
+            result_embedded = ResultEmbeddedResponse.model_validate(result, from_attributes=True)
         else:
             result_embedded = None
 
@@ -464,7 +464,7 @@ async def get_round_matches(
 # 10) Обновление (добавление) результатов матча
 # ============================================
 
-@app.post("/matches/{match_id}/result", response_model=ResultEmbeddedResponse)
+@app.post("/api/matches/{match_id}/result", response_model=ResultEmbeddedResponse)
 async def update_match_result(
     match_id: int,
     payload: MatchResultUpdateRequest,
@@ -519,7 +519,7 @@ def highest_power_of_two_leq(n: int) -> int:
     return p
 
 
-@app.post("/competitions/{competition_id}/rounds", response_model=RoundWithMatchesResponse)
+@app.post("/api/competitions/{competition_id}/rounds", response_model=RoundWithMatchesResponse)
 async def create_round(
     competition_id: int,
     payload: RoundCreateRequest,

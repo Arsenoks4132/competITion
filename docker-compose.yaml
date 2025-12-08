@@ -60,6 +60,8 @@ services:
       context: ./services
       dockerfile: ./backend/Dockerfile
     container_name: backend
+    ports:
+      - 8081:8000
     depends_on:
       - db
       - redis

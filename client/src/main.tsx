@@ -1,5 +1,6 @@
 import React, { useEffect, useState, FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import "./styles.css";
 
 type View =
   | "login"
@@ -27,6 +28,13 @@ type Team = {
   captain_id: number;
 };
 
+type User = {
+  id: number;
+  email: string;
+  full_name: string;
+  phone: string | null;
+};
+
 type Round = {
   id: number;
   competition_id: number;
@@ -50,14 +58,7 @@ type MatchWithResult = {
   result: Result | null;
 };
 
-type User = {
-  id: number;
-  email: string;
-  full_name: string;
-  phone: string | null;
-};
-
-const API_BASE = ""; // тот же домен, Traefik разруливает /auth и /api
+const API_BASE = ""; // Traefik разрулит /auth и /api
 
 function App() {
   const [view, setView] = useState<View>("login");
@@ -67,17 +68,16 @@ function App() {
   const [myTeams, setMyTeams] = useState<Team[]>([]);
   const [selectedCompetition, setSelectedCompetition] =
     useState<Competition | null>(null);
+  const [rounds, setRounds] = useState<Round[]>([]);
+  const [selectedRound, setSelectedRound] = useState<Round | null>(null);
+  const [matches, setMatches] = useState<MatchWithResult[]>([]);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // простой хелпер для fetch с обработкой 401
-  const apiFetch = async (
-    path: string,
-    options: RequestInit = {}
-  ): Promise<Response> => {
+  const apiFetch = async (path: string, options: RequestInit = {}) => {
     const resp = await fetch(API_BASE + path, {
-      credentials: "include", // отправляем куку auth_session
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(options.headers || {}),
@@ -88,13 +88,12 @@ function App() {
     if (resp.status === 401) {
       setIsAuthenticated(false);
       setView("login");
-      return Promise.reject(new Error("Unauthorized"));
+      throw new Error("Unauthorized");
     }
 
     return resp;
   };
 
-  // пробуем проверить сессию при старте: просто дергаем "мои команды"
   useEffect(() => {
     const tryAuth = async () => {
       try {
@@ -137,7 +136,6 @@ function App() {
 
       const data: { session_id: string; expires_in: number } = await resp.json();
 
-      // кладем id сессии в cookie, чтобы backend мог её прочитать
       document.cookie = `auth_session=${data.session_id}; max-age=${data.expires_in}; path=/`;
 
       setIsAuthenticated(true);
@@ -176,7 +174,6 @@ function App() {
         throw new Error(text || "Ошибка регистрации");
       }
 
-      // после успешной регистрации просто возвращаемся на форму логина
       setView("login");
     } catch (err: any) {
       setError(err.message || "Ошибка регистрации");
@@ -227,91 +224,190 @@ function App() {
     }
   };
 
-  const loadCurrentUserByEmail = async (email: string) => {
+  const loadRounds = async (competitionId: number) => {
     try {
+      setLoading(true);
       const resp = await apiFetch(
-        "/api/users/by-email?email=" + encodeURIComponent(email)
+        `/api/competitions/${competitionId}/rounds`
       );
-      if (!resp.ok) throw new Error("Пользователь не найден");
-      const u: User = await resp.json();
-      setUser(u);
-    } catch (err) {
-      // игнорируем, если что
+      if (!resp.ok) throw new Error("Ошибка загрузки раундов");
+      const data: Round[] = await resp.json();
+      setRounds(data);
+
+      if (data.length > 0) {
+        const last = data[data.length - 1];
+        setSelectedRound(last);
+        await loadMatches(last.id);
+      } else {
+        setSelectedRound(null);
+        setMatches([]);
+      }
+    } catch (err: any) {
+      setError(err.message || "Ошибка загрузки раундов");
+    } finally {
+      setLoading(false);
     }
   };
 
-  // =======================
-  // Рендер отдельных «страниц»
-  // =======================
+  const loadMatches = async (roundId: number) => {
+    try {
+      setLoading(true);
+      const resp = await apiFetch(`/api/rounds/${roundId}/matches`);
+      if (!resp.ok) throw new Error("Ошибка загрузки матчей раунда");
+      const data: MatchWithResult[] = await resp.json();
+      setMatches(data);
+    } catch (err: any) {
+      setError(err.message || "Ошибка загрузки матчей");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateNextRound = async () => {
+    if (!selectedCompetition) return;
+    setError(null);
+    const nextNumber = rounds.length + 1;
+    try {
+      setLoading(true);
+      const resp = await apiFetch(
+        `/api/competitions/${selectedCompetition.id}/rounds`,
+        {
+          method: "POST",
+          body: JSON.stringify({ round_number: nextNumber }),
+        }
+      );
+      if (!resp.ok) {
+        const text = await resp.text();
+        throw new Error(
+          text || "Ошибка создания следующего раунда (проверьте результаты)"
+        );
+      }
+      // После создания раунда перезагружаем список раундов и матчи последнего
+      await loadRounds(selectedCompetition.id);
+    } catch (err: any) {
+      setError(err.message || "Ошибка создания следующего раунда");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const renderLogin = () => (
-    <div>
-      <h2>Вход</h2>
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <form onSubmit={handleLogin}>
-        <div>
-          <label>Email: </label>
-          <input name="email" type="email" required />
+    <div className="card">
+      <div className="card-header">
+        <h2>Вход</h2>
+        <small>Авторизация</small>
+      </div>
+      {error && <p className="text-error">{error}</p>}
+      <form className="form" onSubmit={handleLogin}>
+        <div className="form-row">
+          <label>Email</label>
+          <input className="input" name="email" type="email" required />
         </div>
-        <div>
-          <label>Пароль: </label>
-          <input name="password" type="password" required />
+        <div className="form-row">
+          <label>Пароль</label>
+          <input className="input" name="password" type="password" required />
         </div>
-        <button type="submit" disabled={loading}>
+        <button className="btn btn-primary" type="submit" disabled={loading}>
           Войти
         </button>
       </form>
-      <button onClick={() => setView("register")}>Регистрация</button>
+      <p className="text-muted">
+        Нет аккаунта?{" "}
+        <button
+          className="btn btn-secondary btn-small"
+          type="button"
+          onClick={() => setView("register")}
+        >
+          Зарегистрироваться
+        </button>
+      </p>
     </div>
   );
 
   const renderRegister = () => (
-    <div>
-      <h2>Регистрация</h2>
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <form onSubmit={handleRegister}>
-        <div>
-          <label>ФИО: </label>
-          <input name="full_name" required />
+    <div className="card">
+      <div className="card-header">
+        <h2>Регистрация</h2>
+        <small>Создание аккаунта</small>
+      </div>
+      {error && <p className="text-error">{error}</p>}
+      <form className="form" onSubmit={handleRegister}>
+        <div className="form-row">
+          <label>ФИО</label>
+          <input className="input" name="full_name" required />
         </div>
-        <div>
-          <label>Email: </label>
-          <input name="email" type="email" required />
+        <div className="form-row">
+          <label>Email</label>
+          <input className="input" name="email" type="email" required />
         </div>
-        <div>
-          <label>Телефон: </label>
-          <input name="phone" />
+        <div className="form-row">
+          <label>Телефон</label>
+          <input className="input" name="phone" />
         </div>
-        <div>
-          <label>Пароль: </label>
-          <input name="password" type="password" required />
+        <div className="form-row">
+          <label>Пароль</label>
+          <input className="input" name="password" type="password" required />
         </div>
-        <button type="submit" disabled={loading}>
+        <button className="btn btn-primary" type="submit" disabled={loading}>
           Зарегистрироваться
         </button>
       </form>
-      <button onClick={() => setView("login")}>У меня уже есть аккаунт</button>
+      <p className="text-muted">
+        Уже есть аккаунт?{" "}
+        <button
+          className="btn btn-secondary btn-small"
+          type="button"
+          onClick={() => setView("login")}
+        >
+          Войти
+        </button>
+      </p>
     </div>
   );
 
+  const handleOpenCompetition = async (c: Competition) => {
+    setSelectedCompetition(c);
+    setView("competitionDetails");
+    await loadRounds(c.id);
+  };
+
   const renderCompetitions = () => (
-    <div>
-      <h2>Все соревнования</h2>
-      <button onClick={loadCompetitions}>Обновить список</button>
-      {loading && <p>Загрузка...</p>}
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <ul>
+    <div className="card">
+      <div className="card-header">
+        <h2>Соревнования</h2>
+        <small>Все доступные</small>
+      </div>
+      <p className="card-subtitle">
+        Здесь отображаются все опубликованные соревнования, доступные для
+        регистрации.
+      </p>
+      <button className="btn btn-secondary btn-small" onClick={loadCompetitions}>
+        Обновить список
+      </button>
+      {loading && <p className="text-muted">Загрузка...</p>}
+      {error && <p className="text-error">{error}</p>}
+      <ul className="list">
         {competitions.map((c) => (
-          <li key={c.id}>
-            <button
-              onClick={() => {
-                setSelectedCompetition(c);
-                setView("competitionDetails");
-              }}
-            >
-              {c.title} ({c.sport_type})
-            </button>
-            {c.description && <div>{c.description}</div>}
+          <li
+            key={c.id}
+            className="list-item"
+            onClick={() => void handleOpenCompetition(c)}
+          >
+            <div className="list-item-title">{c.title}</div>
+            <div className="list-item-meta">
+              <span className="badge">{c.sport_type}</span>
+              {c.start_date && (
+                <span>Начало: {new Date(c.start_date).toLocaleDateString()}</span>
+              )}
+              {c.end_date && (
+                <span>
+                  Окончание: {new Date(c.end_date).toLocaleDateString()}
+                </span>
+              )}
+            </div>
+            {c.description && (
+              <div className="text-muted">{c.description.substring(0, 120)}</div>
+            )}
           </li>
         ))}
       </ul>
@@ -319,15 +415,32 @@ function App() {
   );
 
   const renderMyCompetitions = () => (
-    <div>
-      <h2>Мои соревнования (как участник)</h2>
-      <button onClick={loadMyCompetitions}>Обновить</button>
-      {loading && <p>Загрузка...</p>}
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <ul>
+    <div className="card">
+      <div className="card-header">
+        <h2>Мои соревнования</h2>
+        <small>Как участник</small>
+      </div>
+      <p className="card-subtitle">
+        Список соревнований, в которых вы участвуете в составе одной из команд.
+      </p>
+      <button
+        className="btn btn-secondary btn-small"
+        onClick={loadMyCompetitions}
+      >
+        Обновить
+      </button>
+      {loading && <p className="text-muted">Загрузка...</p>}
+      {error && <p className="text-error">{error}</p>}
+      <ul className="list">
         {myCompetitions.map((c) => (
-          <li key={c.id}>
-            {c.title} ({c.sport_type})
+          <li key={c.id} className="list-item">
+            <div className="list-item-title">{c.title}</div>
+            <div className="list-item-meta">
+              <span className="badge">{c.sport_type}</span>
+              {c.start_date && (
+                <span>Старт: {new Date(c.start_date).toLocaleDateString()}</span>
+              )}
+            </div>
           </li>
         ))}
       </ul>
@@ -335,14 +448,24 @@ function App() {
   );
 
   const renderMyTeams = () => (
-    <div>
-      <h2>Мои команды</h2>
-      <button onClick={loadMyTeams}>Обновить</button>
-      {loading && <p>Загрузка...</p>}
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <ul>
+    <div className="card">
+      <div className="card-header">
+        <h2>Мои команды</h2>
+        <small>Участие</small>
+      </div>
+      <button className="btn btn-secondary btn-small" onClick={loadMyTeams}>
+        Обновить
+      </button>
+      {loading && <p className="text-muted">Загрузка...</p>}
+      {error && <p className="text-error">{error}</p>}
+      <ul className="list">
         {myTeams.map((t) => (
-          <li key={t.id}>{t.name}</li>
+          <li key={t.id} className="list-item">
+            <div className="list-item-title">{t.name}</div>
+            <div className="list-item-meta">
+              <span>ID команды: {t.id}</span>
+            </div>
+          </li>
         ))}
       </ul>
     </div>
@@ -361,7 +484,6 @@ function App() {
       form.elements.namedItem("participants") as HTMLTextAreaElement
     ).value;
 
-    // emails через запятую/перенос строки
     const emails = participants_raw
       .split(/[\n,]+/)
       .map((s) => s.trim())
@@ -377,13 +499,10 @@ function App() {
           const resp = await apiFetch(
             "/api/users/by-email?email=" + encodeURIComponent(email)
           );
-          if (!resp.ok) {
-            throw new Error();
-          }
+          if (!resp.ok) throw new Error();
           const u: User = await resp.json();
           memberIds.push(u.id);
         } catch {
-          // если пользователя с таким email нет — просто пропускаем
           console.warn("Не удалось найти пользователя", email);
         }
       }
@@ -413,12 +532,115 @@ function App() {
     }
   };
 
+  const renderMatchesSection = () => {
+    if (!selectedCompetition) return null;
+
+    return (
+      <div style={{ marginTop: 16 }}>
+        <h3>Раунды и матчи</h3>
+        <div className="form-row" style={{ marginBottom: 8 }}>
+          <button
+            className="btn btn-secondary btn-small"
+            type="button"
+            onClick={() => void loadRounds(selectedCompetition.id)}
+          >
+            Обновить раунды
+          </button>
+
+          <button
+            className="btn btn-primary btn-small"
+            type="button"
+            style={{ marginLeft: 8 }}
+            onClick={() => void handleCreateNextRound()}
+          >
+            Создать следующий раунд
+          </button>
+        </div>
+
+        {rounds.length === 0 && (
+          <p className="text-muted">
+            Пока нет ни одного раунда. Нажмите «Создать следующий раунд», чтобы
+            сформировать первый.
+          </p>
+        )}
+
+        {rounds.length > 0 && (
+          <>
+            <p className="text-muted">Доступные раунды:</p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {rounds.map((r) => (
+                <button
+                  key={r.id}
+                  className={`btn btn-small ${
+                    selectedRound && selectedRound.id === r.id
+                      ? "btn-primary"
+                      : "btn-secondary"
+                  }`}
+                  type="button"
+                  onClick={() => {
+                    setSelectedRound(r);
+                    void loadMatches(r.id);
+                  }}
+                >
+                  Раунд {r.round_number}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {selectedRound && (
+          <div style={{ marginTop: 10 }}>
+            <h4>Матчи раунда {selectedRound.round_number}</h4>
+            {matches.length === 0 && (
+              <p className="text-muted">Для этого раунда ещё нет матчей.</p>
+            )}
+            <ul className="list">
+              {matches.map((m) => (
+                <li key={m.id} className="list-item">
+                  <div className="list-item-title">
+                    Команда {m.team1_id}{" "}
+                    {m.team2_id ? `vs команда ${m.team2_id}` : "(бай-проход)"}
+                  </div>
+                  <div className="list-item-meta">
+                    {m.result ? (
+                      <>
+                        <span>
+                          Счёт: {m.result.team1_score} :{" "}
+                          {m.result.team2_score}
+                        </span>
+                        {m.result.winner_id && (
+                          <span className="badge">
+                            Победитель: команда {m.result.winner_id}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-muted">
+                        Результат ещё не внесён
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderCompetitionDetails = () => {
     if (!selectedCompetition) {
       return (
-        <div>
-          <p>Соревнование не выбрано.</p>
-          <button onClick={() => setView("competitions")}>
+        <div className="card">
+          <div className="card-header">
+            <h2>Соревнование не выбрано</h2>
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={() => setView("competitions")}
+          >
             Вернуться к списку
           </button>
         </div>
@@ -426,35 +648,53 @@ function App() {
     }
 
     return (
-      <div>
-        <h2>Соревнование: {selectedCompetition.title}</h2>
-        <p>Вид спорта: {selectedCompetition.sport_type}</p>
+      <div className="card">
+        <div className="card-header">
+          <h2>{selectedCompetition.title}</h2>
+          <small>Детали соревнования</small>
+        </div>
+        <div className="card-subtitle">
+          Вид спорта: <b>{selectedCompetition.sport_type}</b>
+        </div>
         {selectedCompetition.description && (
-          <p>Описание: {selectedCompetition.description}</p>
+          <p className="text-muted">{selectedCompetition.description}</p>
         )}
+
         <h3>Регистрация команды</h3>
-        {error && <p style={{ color: "red" }}>{error}</p>}
+        {error && <p className="text-error">{error}</p>}
         <form
+          className="form"
           onSubmit={(e) =>
             handleRegisterTeamOnCompetition(e, selectedCompetition.id)
           }
         >
-          <div>
-            <label>Название команды: </label>
-            <input name="team_name" required />
+          <div className="form-row">
+            <label>Название команды</label>
+            <input className="input" name="team_name" required />
           </div>
-          <div>
+          <div className="form-row">
             <label>
-              Email участников (до 20), через запятую или с новой строки:
+              Email участников (до 20), через запятую или с новой строки
             </label>
-            <br />
-            <textarea name="participants" rows={5} />
+            <textarea
+              className="textarea"
+              name="participants"
+              rows={5}
+              placeholder="user1@user.com&#10;user2@user.com"
+            />
           </div>
-          <button type="submit" disabled={loading}>
+          <button className="btn btn-primary" type="submit" disabled={loading}>
             Зарегистрировать команду
           </button>
         </form>
-        <button onClick={() => setView("competitions")}>
+
+        {renderMatchesSection()}
+
+        <button
+          className="btn btn-secondary btn-small"
+          style={{ marginTop: 12 }}
+          onClick={() => setView("competitions")}
+        >
           Вернуться к списку соревнований
         </button>
       </div>
@@ -511,10 +751,7 @@ function App() {
       }
 
       const comp: Competition = await resp.json();
-
-      // тут можно было бы вызвать отдельный endpoint для назначения судей,
-      // если он будет реализован на backend
-      console.log("Желаемые судьи (по email):", judges_emails);
+      console.log("Создано соревнование", comp.id, "Желаемые судьи:", judges_emails);
 
       alert("Соревнование создано");
       form.reset();
@@ -527,43 +764,47 @@ function App() {
   };
 
   const renderCreateCompetition = () => (
-    <div>
-      <h2>Создание соревнования</h2>
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      <form onSubmit={handleCreateCompetition}>
-        <div>
-          <label>Название: </label>
-          <input name="title" required />
+    <div className="card">
+      <div className="card-header">
+        <h2>Создание соревнования</h2>
+        <small>Организатор</small>
+      </div>
+      {error && <p className="text-error">{error}</p>}
+      <form className="form" onSubmit={handleCreateCompetition}>
+        <div className="form-row">
+          <label>Название</label>
+          <input className="input" name="title" required />
         </div>
-        <div>
-          <label>Описание: </label>
-          <br />
-          <textarea name="description" rows={3} />
+        <div className="form-row">
+          <label>Описание</label>
+          <textarea className="textarea" name="description" rows={3} />
         </div>
-        <div>
-          <label>Вид спорта: </label>
-          <input name="sport_type" required />
+        <div className="form-row">
+          <label>Вид спорта</label>
+          <input className="input" name="sport_type" required />
         </div>
-        <div>
-          <label>Лимит команд: </label>
-          <input name="team_limit" type="number" min={1} />
+        <div className="form-row">
+          <label>Лимит команд</label>
+          <input className="input" name="team_limit" type="number" min={1} />
         </div>
-        <div>
-          <label>Дата начала: </label>
-          <input name="start_date" type="date" />
+        <div className="form-row">
+          <label>Дата начала</label>
+          <input className="input" name="start_date" type="date" />
         </div>
-        <div>
-          <label>Дата окончания: </label>
-          <input name="end_date" type="date" />
+        <div className="form-row">
+          <label>Дата окончания</label>
+          <input className="input" name="end_date" type="date" />
         </div>
-        <div>
-          <label>
-            Email судей (до 10), через запятую или с новой строки:
-          </label>
-          <br />
-          <textarea name="judges" rows={4} />
+        <div className="form-row">
+          <label>Email судей (до 10), через запятую или с новой строки</label>
+          <textarea
+            className="textarea"
+            name="judges"
+            rows={4}
+            placeholder="judge1@example.com&#10;judge2@example.com"
+          />
         </div>
-        <button type="submit" disabled={loading}>
+        <button className="btn btn-primary" type="submit" disabled={loading}>
           Создать соревнование
         </button>
       </form>
@@ -573,18 +814,38 @@ function App() {
   const renderNav = () => {
     if (!isAuthenticated) return null;
     return (
-      <nav style={{ marginBottom: "16px" }}>
-        <button onClick={() => setView("competitions")}>Соревнования</button>
-        <button onClick={() => setView("myCompetitions")}>
+      <nav className="app-nav">
+        <button
+          className={`nav-btn ${view === "competitions" ? "active" : ""}`}
+          onClick={() => setView("competitions")}
+        >
+          Соревнования
+        </button>
+        <button
+          className={`nav-btn ${
+            view === "myCompetitions" ? "active" : ""
+          }`}
+          onClick={() => setView("myCompetitions")}
+        >
           Мои соревнования
         </button>
-        <button onClick={() => setView("myTeams")}>Мои команды</button>
-        <button onClick={() => setView("createCompetition")}>
+        <button
+          className={`nav-btn ${view === "myTeams" ? "active" : ""}`}
+          onClick={() => setView("myTeams")}
+        >
+          Мои команды
+        </button>
+        <button
+          className={`nav-btn ${
+            view === "createCompetition" ? "active" : ""
+          }`}
+          onClick={() => setView("createCompetition")}
+        >
           Создать соревнование
         </button>
         <button
+          className="nav-btn"
           onClick={() => {
-            // "выход": просто очищаем куку и состояние
             document.cookie =
               "auth_session=; Max-Age=0; path=/; SameSite=Lax; Secure";
             setIsAuthenticated(false);
@@ -599,7 +860,7 @@ function App() {
 
   const renderCurrentView = () => {
     if (!isAuthenticated && view !== "register") {
-      return renderLogin();
+      return <>{renderLogin()}</>;
     }
 
     switch (view) {
@@ -623,10 +884,52 @@ function App() {
   };
 
   return (
-    <div style={{ padding: "16px", fontFamily: "sans-serif" }}>
-      <h1>Система управления спортивными соревнованиями</h1>
-      {renderNav()}
-      {renderCurrentView()}
+    <div className="app-shell">
+      <div className="app-root fade-in">
+        <header className="app-header">
+          <div className="app-title">
+            <h1>Система спортивных соревнований</h1>
+            <span>организация турниров и управление командами</span>
+          </div>
+          {renderNav()}
+        </header>
+        <main className="app-body">
+          <div>{renderCurrentView()}</div>
+          <div>
+            {!isAuthenticated ? (
+              view === "register" ? (
+                renderLogin()
+              ) : (
+                renderRegister()
+              )
+            ) : (
+              <div className="card">
+                <div className="card-header">
+                  <h2>Подсказки</h2>
+                  <small>Как пользоваться</small>
+                </div>
+                <p className="text-muted">
+                  • На вкладке «Соревнования» вы можете просматривать все
+                  доступные турниры и регистрировать команды.
+                </p>
+                <p className="text-muted">
+                  • На вкладке «Мои соревнования» — список турниров, где вы
+                  участвуете.
+                </p>
+                <p className="text-muted">
+                  • «Мои команды» показывает команды, в которых вы числитесь
+                  участником.
+                </p>
+                <p className="text-muted">
+                  • Организаторы могут создавать новые соревнования и
+                  формировать турнирные раунды с помощью кнопки
+                  «Создать следующий раунд».
+                </p>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
